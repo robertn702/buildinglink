@@ -15,9 +15,9 @@ import {
 import { ApiError } from "./exceptions.js";
 import {
   AnnouncementSchema,
+  AuthorizedPropertiesResponseSchema,
   CalendarEventSchema,
   PackageResponseSchema,
-  PropertySchema,
   UserProfileSchema,
   type Announcement,
   type CalendarEvent,
@@ -167,9 +167,7 @@ export class BuildingLinkClient {
       { TypeNodeFilter: "/5/" },
       signal,
     );
-    const wrapped = z.object({ properties: z.array(PropertySchema) }).safeParse(raw);
-    if (wrapped.success) return wrapped.data.properties;
-    return z.array(PropertySchema).parse(raw);
+    return AuthorizedPropertiesResponseSchema.parse(raw).authorizedProperties.data;
   }
 
   /** Fetch the authenticated resident's profile. */

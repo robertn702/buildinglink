@@ -64,10 +64,18 @@ export type CalendarEvent = z.infer<typeof CalendarEventSchema>;
 export const PropertySchema = z.object({
   id: z.string().default(""),
   name: z.string().default(""),
-  address: z.string().default(""),
+  streetAddress: z.string(),
+  city: z.string().nullable().optional(),
+  state: z.string().nullable().optional(),
+  zipCode: z.string().nullable().optional(),
+  country: z.string().nullable().optional(),
   legacyId: z.number().default(0),
 });
 export type Property = z.infer<typeof PropertySchema>;
+
+export const AuthorizedPropertiesResponseSchema = z.object({
+  authorizedProperties: z.object({ data: z.array(PropertySchema) }),
+});
 
 export const UserProfileSchema = z.object({
   id: z.string().default(""),

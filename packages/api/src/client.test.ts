@@ -256,4 +256,39 @@ describe("BuildingLinkClient", () => {
     expect(apiCalls.every((c) => Boolean(c.apiKey))).toBe(true);
     expect(apiCalls.every((c) => c.url.includes("device-id=dev-123"))).toBe(true);
   });
+
+  it("unwraps authorized properties and rejects a property without streetAddress", async () => {
+    const property = {
+      id: "prop-1",
+      legacyId: 101,
+      name: "Example Towers",
+      streetAddress: "1 Example Street",
+      city: "Exampleville",
+      state: "EX",
+      zipCode: "00000",
+      country: "US",
+    };
+    let data: unknown[] = [property];
+    const fetchImpl: typeof fetch = vi.fn(async (input) => {
+      const url = String(input);
+      if (url === "https://auth.buildinglink.com/connect/token") {
+        return Response.json({ access_token: "access", refresh_token: "refresh" });
+      }
+      if (url.includes("/property/authorized-properties")) {
+        return Response.json({
+          firstName: "Test",
+          lastName: "Resident",
+          parentUserId: null,
+          authorizedProperties: { count: data.length, data },
+        });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+    const client = new BuildingLinkClient({ refreshToken: "initial-refresh", fetchImpl });
+
+    expect(await client.getProperties()).toEqual([property]);
+
+    data = [{ id: "prop-1", name: "Example Towers" }];
+    await expect(client.getProperties()).rejects.toThrow(/streetAddress/);
+  });
 });
