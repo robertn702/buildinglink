@@ -69,7 +69,7 @@ HTTP mode serves a fresh `McpServer` per request via `createMcpHandler(createSer
 
 ## Self-hosting with systemd
 
-Use a persistent, trusted checkout on Linux with a running systemd user manager, Node.js 22 or newer, Bun 1.3.14 and OpenSSL. Run from the repository root as the account that will run the service, without `sudo`. The shell and user manager must use the same `XDG_CONFIG_HOME` (default `~/.config`). The installer checks the manager's unit search path before writing files.
+Use a persistent, trusted checkout on Linux with a running systemd user manager, `busctl`, Node.js 22 or newer, Bun 1.3.14 and OpenSSL. Run from the repository root as the account that will run the service, without `sudo`. The shell and user manager must use the same `XDG_CONFIG_HOME` (default `~/.config`). The installer checks that the manager's unit search path starts with the standard `systemd/user.control` directory under that root before writing files.
 
 ```sh
 ./scripts/install-service.sh

@@ -30,11 +30,11 @@ test("install and update preserve private settings and only restart after a succ
   writeFileSync(join(bin, "bun"), `#!/bin/sh
 if [ "$1" = run ]; then exit "$BUILD_STATUS"; fi
 `, { mode: 0o755 });
+  // The shell's config directory may also appear as a secondary XDG_CONFIG_DIRS entry.
+  writeFileSync(join(bin, "busctl"), `#!/bin/sh
+printf '%s\\n' "$UNIT_PATH_JSON"
+`, { mode: 0o755 });
   writeFileSync(join(bin, "systemctl"), `#!/bin/sh
-if [ "$2" = show ]; then
-  echo "$MANAGER_CONFIG/systemd/user.control $MANAGER_CONFIG/systemd/user /etc/systemd/user"
-  exit 0
-fi
 echo "$*" >> "$HOME/actions"
 `, { mode: 0o755 });
 
@@ -45,7 +45,14 @@ echo "$*" >> "$HOME/actions"
       env: {
         HOME: home,
         XDG_CONFIG_HOME: config,
-        MANAGER_CONFIG: managerConfig,
+        UNIT_PATH_JSON: JSON.stringify({
+          type: "as",
+          data: [
+            join(managerConfig, "systemd/user.control"),
+            join(managerConfig, "systemd/user"),
+            join(config, "systemd/user"),
+          ],
+        }),
         PATH: `${bin}:${process.env.PATH}`,
         BUILD_STATUS: String(buildStatus),
       },

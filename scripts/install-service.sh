@@ -10,10 +10,15 @@ env_file="$config/service.env"
 unit=buildinglink-mcp.service
 unit_dir="$config_root/systemd/user"
 
-# The running manager resolves %E independently of the installer's shell.
-unit_paths="$(systemctl --user show --property=UnitPath --value)"
-if [[ " $unit_paths " != *" $unit_dir "* ]]; then
-  echo "systemd does not search $unit_dir. Match XDG_CONFIG_HOME to the user manager before installing." >&2
+# The standard user search path starts with %E/systemd/user.control. Other
+# entries can come from XDG_CONFIG_DIRS and don't determine the unit's %E.
+manager_control_dir="$(
+  busctl --user --json=short get-property org.freedesktop.systemd1 \
+    /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager UnitPath |
+    node -p 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).data[0]'
+)"
+if [[ "$manager_control_dir" != "$unit_dir.control" ]]; then
+  echo "Check XDG_CONFIG_HOME and the systemd user manager's unit search order before installing." >&2
   exit 1
 fi
 node_bin="$(node -p 'process.execPath')"
