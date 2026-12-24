@@ -345,5 +345,10 @@ describe("BuildingLinkClient", () => {
 
     profile = names;
     await expect(client.getUserProfile()).rejects.toThrow(/emails[\s\S]*phoneNumbers/);
+
+    profile = { ...names, emails: [], phoneNumbers: [{ ...phoneNumber, number: "not-a-number" }] };
+    const error = await client.getUserProfile().catch((err: unknown) => err);
+    expect(String(error)).toMatch(/phoneNumbers[\s\S]*number/);
+    expect(String(error)).not.toContain("not-a-number");
   });
 });
