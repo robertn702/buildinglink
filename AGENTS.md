@@ -27,3 +27,11 @@ bun run smoke
 ```
 
 Separately, `bun run check:upstream` checks GitHub for [drift](README.md#upstream-drift-tracking). Review changes to `evandcoleman/ha-buildinglink` before updating [the pin](upstream.json). Preserve its MIT attribution in [LICENSE](LICENSE) and the [README](README.md#license--attribution).
+
+## Workspace setup
+
+[orca.yaml](orca.yaml) configures `wait-for-setup` and runs [scripts/setup.sh](scripts/setup.sh), which installs frozen dependencies, builds the API and MCP packages, copies gitignored `.env` files (mode `0600`, excluding `.env.example`, without overwriting existing files), and links `.scratch/shared` and `AGENTS.local.md` in linked worktrees. Verify changes with:
+
+```sh
+node --test scripts/verify-setup.mjs
+```
