@@ -1,0 +1,15 @@
+[Unit]
+Description=BuildingLink read-only MCP server
+
+[Service]
+Type=exec
+WorkingDirectory=%E/buildinglink-mcp/checkout
+EnvironmentFile=%E/buildinglink-mcp/service.env
+ExecStart=/usr/bin/env TRANSPORT=http HOST=127.0.0.1 MCP_ALLOW_UNAUTHENTICATED_LOCALHOST=0 %E/buildinglink-mcp/node packages/mcp/dist/index.js
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=default.target

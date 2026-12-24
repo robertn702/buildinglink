@@ -2,7 +2,7 @@
 
 Strictly read-only TypeScript client (`@robertn702/buildinglink-api`) and MCP SDK v2 server (`@robertn702/buildinglink-mcp`) for BuildingLink resident deliveries, announcements, and calendar events.
 
-BuildingLink credentials stay strictly on the host running this server; remote assistants (such as Meta Muse) only connect to the authenticated MCP endpoint.
+Keep BuildingLink credentials on the server host. Remote clients only need the MCP endpoint and its separate bearer token.
 
 ## Packages
 
@@ -26,7 +26,7 @@ bun run smoke
 
 ## Configuration
 
-Copy `.env.example` to `.env` (never commit `.env` or share credentials with external services):
+For local development with Bun, copy `.env.example` to `.env` and keep it out of Git. The [systemd user service](#self-hosting-with-systemd) uses a separate configuration file.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
@@ -38,7 +38,7 @@ Copy `.env.example` to `.env` (never commit `.env` or share credentials with ext
 | `TRANSPORT` | `stdio` | `stdio` for local subprocess hosts, or `http` for Streamable HTTP. |
 | `HOST` | `127.0.0.1` | Bind address for HTTP mode. |
 | `PORT` | `3410` | Listen port for HTTP mode. |
-| `ALLOWED_HOSTS` | `127.0.0.1,localhost` | Comma-separated allowed `Host` headers for HTTP mode DNS-rebinding protection (e.g., `your-host.tailnet.ts.net`). |
+| `ALLOWED_HOSTS` | `127.0.0.1,localhost` | Comma-separated allowed hostnames for HTTP mode DNS-rebinding protection (e.g., `mcp.example.com`). |
 | `MCP_BEARER_TOKEN` | — | Required static Bearer token for HTTP `/mcp` requests (generate with `openssl rand -hex 32`). Verified in constant time via SHA-256 + `timingSafeEqual`. |
 | `MCP_ALLOW_UNAUTHENTICATED_LOCALHOST` | — | Set to `1` only for localhost **mock** dev (`BUILDINGLINK_MOCK=1`, loopback `HOST`, and no non-loopback `ALLOWED_HOSTS`). Refused for live mode or non-loopback binds/hosts. |
 
@@ -67,16 +67,24 @@ BUILDINGLINK_MOCK=1 TRANSPORT=http HOST=127.0.0.1 PORT=3410 ALLOWED_HOSTS=127.0.
 
 HTTP mode serves a fresh `McpServer` per request via `createMcpHandler(createServer)`, binds to `127.0.0.1:3410/mcp` by default, requires `Authorization: Bearer <MCP_BEARER_TOKEN>`, and fails closed if `MCP_BEARER_TOKEN` is unset.
 
-## Tailscale Funnel Connection Shape (Meta Muse)
+## Self-hosting with systemd
 
-> Not currently exposed. Do not alter `tailscale serve` / `tailscale funnel` without explicit approval.
+Use a persistent, trusted checkout on Linux with a running systemd user manager, Node.js 22 or newer, Bun 1.3.14 and OpenSSL. Run from the repository root as the account that will run the service, without `sudo`. The shell and user manager must use the same `XDG_CONFIG_HOME` (default `~/.config`). The installer checks the manager's unit search path before writing files.
 
-When approved, the intended deployment keeps BuildingLink credentials exclusively on `dev` and proxies only the MCP endpoint through Tailscale Funnel:
+```sh
+./scripts/install-service.sh
+systemctl --user status buildinglink-mcp.service
+```
 
-- Server runs locally on the host: `BUILDINGLINK_MOCK=0`, `HOST=127.0.0.1`, `PORT=3410`, `ALLOWED_HOSTS=your-host.tailnet.ts.net`, strong `MCP_BEARER_TOKEN`.
-- Funnel path proxy (example shape): `https://your-host.tailnet.ts.net/buildinglink-mcp` → `http://127.0.0.1:3410/mcp` (confirm whether the proxy strips or preserves the path prefix before wiring).
-- Meta Muse connects to `https://your-host.tailnet.ts.net/buildinglink-mcp` with `Authorization: Bearer <MCP_BEARER_TOKEN>` and has zero access to BuildingLink credentials or the server host.
-- Note: `@modelcontextprotocol/express` validates `Origin` independently of `ALLOWED_HOSTS` on loopback binds. Server-to-server requests without an `Origin` header are accepted, while browser-originated requests through Funnel may receive `403` unless `allowedOrigins` is explicitly configured.
+The installer builds both packages with the frozen lockfile and enables and restarts the [user service](deploy/buildinglink-mcp.service). It runs the compiled server with the Node executable selected at install time and restarts on failure. Keep the checkout in place. To start at boot and keep running after logout, enable lingering for this account with `loginctl enable-linger` if your host permits it.
+
+On first install, the script creates `~/.config/buildinglink-mcp/service.env` (or `$XDG_CONFIG_HOME/buildinglink-mcp/service.env`) with mode `0600`, mock data enabled and a random bearer token. Existing files are preserved. Keep live secrets here, outside the checkout. Use systemd `EnvironmentFile` syntax, one `NAME=value` per line, without `export` or shell commands.
+
+1. Connect a Streamable HTTP client to `/mcp` on loopback port `3410` with `Authorization: Bearer <MCP_BEARER_TOKEN>`. Verify the three tools with mock data first. Requests without a valid token should return `401`.
+2. For remote access, forward only `/mcp` through a trusted HTTPS proxy. Set `ALLOWED_HOSTS` to include the hostname the proxy forwards and any local hostnames you use. Browser clients also face independent `Origin` validation. The service always binds to `127.0.0.1` and requires authentication, including in mock mode.
+3. Before going live, review the [terms](#terms-of-service--lower-risk-alternative). Edit `service.env` to set `BUILDINGLINK_MOCK=0` and add either `BUILDINGLINK_REFRESH_TOKEN` or both `BUILDINGLINK_USERNAME` and `BUILDINGLINK_PASSWORD`. Restart after any configuration change with `systemctl --user restart buildinglink-mcp.service`.
+
+To update, check out the desired revision and rerun `./scripts/install-service.sh`. Rerun it after changing Node installations too. For diagnostics use `journalctl --user -u buildinglink-mcp.service -n 50`. To stop the service and disable automatic startup, run `systemctl --user disable --now buildinglink-mcp.service`.
 
 ## Upstream Drift Tracking
 
