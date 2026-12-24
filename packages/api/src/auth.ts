@@ -79,13 +79,61 @@ export function ensureAuthOrigin(url: string): void {
   }
 }
 
-function extractAuthorizationCode(callbackUrl: string): string {
+function parseExpectedCallbackUri(): { protocol: string; host: string; pathname: string } {
+  const parsed = new URL(REDIRECT_URI);
+  return {
+    protocol: parsed.protocol,
+    host: parsed.host,
+    pathname: parsed.pathname,
+  };
+}
+
+function extractAuthorizationCode(callbackUrl: string, expectedState: string): string {
+  const expected = parseExpectedCallbackUri();
   const parsed = new URL(callbackUrl);
+  if (
+    parsed.protocol !== expected.protocol ||
+    parsed.host !== expected.host ||
+    parsed.pathname !== expected.pathname
+  ) {
+    throw new AuthenticationError("OAuth callback URL did not match the expected redirect URI.");
+  }
+  const returnedState = parsed.searchParams.get("state");
+  if (!returnedState || returnedState !== expectedState) {
+    throw new AuthenticationError("OAuth callback state parameter was missing or did not match.");
+  }
   const code = parsed.searchParams.get("code");
   if (!code) {
     throw new AuthenticationError("OAuth callback URL did not include an authorization code.");
   }
   return code;
+}
+
+function raceWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    return Promise.reject(
+      signal.reason instanceof Error ? signal.reason : new DOMException("Aborted", "AbortError"),
+    );
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      reject(
+        signal.reason instanceof Error ? signal.reason : new DOMException("Aborted", "AbortError"),
+      );
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (err: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
 }
 
 class SimpleCookieJar {
@@ -141,6 +189,7 @@ export class BuildingLinkAuth {
   private accessToken?: string;
   private refreshToken?: string;
   private expiresAtMs = 0;
+  private inFlightAuth?: Promise<string>;
 
   constructor(options: BuildingLinkAuthOptions) {
     if ((!options.username || !options.password) && !options.refreshToken) {
@@ -171,13 +220,30 @@ export class BuildingLinkAuth {
   }
 
   async getAccessToken(signal?: AbortSignal): Promise<string> {
+    signal?.throwIfAborted();
+
     if (this.isTokenValid() && this.accessToken) {
       return this.accessToken;
     }
 
+    if (!this.inFlightAuth) {
+      // Do not tie the shared auth operation to one caller's signal; each caller
+      // observes its own abort signal via raceWithSignal().
+      const pending = this.acquireAccessToken().finally(() => {
+        this.inFlightAuth = undefined;
+      });
+      // Prevent unhandledRejection if all waiting callers abort before settlement.
+      pending.catch(() => {});
+      this.inFlightAuth = pending;
+    }
+
+    return raceWithSignal(this.inFlightAuth, signal);
+  }
+
+  private async acquireAccessToken(): Promise<string> {
     if (this.refreshToken) {
       try {
-        return await this.refreshAccessToken(signal);
+        return await this.refreshAccessToken();
       } catch (err) {
         if (!this.username || !this.password) {
           throw new TokenExpiredError(
@@ -189,7 +255,7 @@ export class BuildingLinkAuth {
     }
 
     if (this.username && this.password) {
-      return this.loginWithCredentials(signal);
+      return this.loginWithCredentials();
     }
 
     throw new AuthenticationError("No valid BuildingLink authentication method available.");
@@ -213,6 +279,7 @@ export class BuildingLinkAuth {
         "Content-Type": "application/x-www-form-urlencoded; charset=utf-8",
       },
       body,
+      redirect: "error",
       signal: combineSignal(signal),
     });
 
@@ -229,6 +296,7 @@ export class BuildingLinkAuth {
     }
 
     const { verifier, challenge } = createPkcePair();
+    const state = randomBytes(16).toString("base64url");
     const authorizeUrl = new URL(AUTHORIZE_URL);
     authorizeUrl.search = new URLSearchParams({
       client_id: CLIENT_ID,
@@ -237,15 +305,19 @@ export class BuildingLinkAuth {
       scope: SCOPE,
       code_challenge: challenge,
       code_challenge_method: "S256",
-      state: randomBytes(8).toString("hex"),
+      state,
       nonce: randomBytes(16).toString("base64url"),
     }).toString();
 
-    const code = await this.walkAuthorizeFlow(authorizeUrl.toString(), signal);
+    const code = await this.walkAuthorizeFlow(authorizeUrl.toString(), state, signal);
     return this.exchangeCode(code, verifier, signal);
   }
 
-  private async walkAuthorizeFlow(startUrl: string, signal?: AbortSignal): Promise<string> {
+  private async walkAuthorizeFlow(
+    startUrl: string,
+    expectedState: string,
+    signal?: AbortSignal,
+  ): Promise<string> {
     const callbackScheme = `${REDIRECT_URI.split(":", 1)[0]}:`;
     const jar = new SimpleCookieJar();
     let currentUrl = startUrl;
@@ -272,7 +344,7 @@ export class BuildingLinkAuth {
           throw new AuthenticationError("BuildingLink login redirect missing Location header.");
         }
         if (location.startsWith(callbackScheme)) {
-          return extractAuthorizationCode(location);
+          return extractAuthorizationCode(location, expectedState);
         }
         currentUrl = new URL(location, currentUrl).toString();
         ensureAuthOrigin(currentUrl);
@@ -315,7 +387,7 @@ export class BuildingLinkAuth {
           throw new AuthenticationError("BuildingLink login POST redirect missing Location header.");
         }
         if (location.startsWith(callbackScheme)) {
-          return extractAuthorizationCode(location);
+          return extractAuthorizationCode(location, expectedState);
         }
         currentUrl = new URL(location, formUrl).toString();
         ensureAuthOrigin(currentUrl);
@@ -344,6 +416,7 @@ export class BuildingLinkAuth {
         "Content-Type": "application/x-www-form-urlencoded; charset=utf-8",
       },
       body,
+      redirect: "error",
       signal: combineSignal(signal),
     });
 

@@ -39,9 +39,11 @@ describe("auth helpers", () => {
 });
 
 describe("BuildingLinkAuth", () => {
-  it("completes PKCE authorize + token exchange flow and preserves cookies", async () => {
+  it("completes PKCE authorize + token exchange flow, validates state, preserves cookies, and blocks token redirects", async () => {
     const seenUrls: string[] = [];
     let seenCookie = "";
+    let capturedState = "";
+    let tokenRedirectMode: RequestRedirect | undefined;
 
     const fetchImpl: typeof fetch = vi.fn(async (input, init) => {
       const url = String(input);
@@ -49,6 +51,7 @@ describe("BuildingLinkAuth", () => {
       const headers = new Headers(init?.headers);
 
       if (url.startsWith("https://auth.buildinglink.com/connect/authorize")) {
+        capturedState = new URL(url).searchParams.get("state") ?? "";
         return new Response(
           '<form action="/account/login"><input type="hidden" name="__RequestVerificationToken" value="tok1"></form>',
           {
@@ -61,10 +64,13 @@ describe("BuildingLinkAuth", () => {
         seenCookie = headers.get("cookie") ?? "";
         return new Response(null, {
           status: 302,
-          headers: { location: "com.buildinglink.resident://oidc-callback?code=auth-code-99" },
+          headers: {
+            location: `com.buildinglink.resident://oidc-callback?code=auth-code-99&state=${encodeURIComponent(capturedState)}`,
+          },
         });
       }
       if (url === "https://auth.buildinglink.com/connect/token") {
+        tokenRedirectMode = init?.redirect;
         return Response.json({
           access_token: "access-1",
           token_type: "Bearer",
@@ -84,7 +90,94 @@ describe("BuildingLinkAuth", () => {
     expect(token).toBe("access-1");
     expect(auth.currentRefreshToken).toBe("refresh-1");
     expect(seenCookie).toContain("bl_session=xyz");
+    expect(tokenRedirectMode).toBe("error");
     expect(seenUrls).toHaveLength(3);
+  });
+
+  it("coalesces concurrent cold token refreshes into a single POST and preserves independent cancellation", async () => {
+    let tokenPosts = 0;
+    let releaseToken: (() => void) | undefined;
+    const tokenGate = new Promise<void>((resolve) => {
+      releaseToken = resolve;
+    });
+
+    const fetchImpl: typeof fetch = vi.fn(async (input, init) => {
+      const url = String(input);
+      if (url === "https://auth.buildinglink.com/connect/token") {
+        tokenPosts += 1;
+        expect(init?.redirect).toBe("error");
+        await tokenGate;
+        return Response.json({
+          access_token: "shared-access",
+          token_type: "Bearer",
+          expires_in: 900,
+          refresh_token: "rotated-refresh",
+        });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const auth = new BuildingLinkAuth({
+      refreshToken: "initial-refresh",
+      fetchImpl,
+    });
+
+    const ac = new AbortController();
+    const p1 = auth.getAccessToken(ac.signal);
+    const p2 = auth.getAccessToken();
+    const p3 = auth.getAccessToken();
+
+    ac.abort(new Error("caller-1 cancelled"));
+    releaseToken?.();
+
+    const [r1, r2, r3] = await Promise.allSettled([p1, p2, p3]);
+    expect(r1.status).toBe("rejected");
+    expect(r2).toEqual({ status: "fulfilled", value: "shared-access" });
+    expect(r3).toEqual({ status: "fulfilled", value: "shared-access" });
+    expect(tokenPosts).toBe(1);
+    expect(auth.currentRefreshToken).toBe("rotated-refresh");
+  });
+
+  it("does not start authentication when given an already-aborted signal", async () => {
+    const fetchImpl: typeof fetch = vi.fn(async () => new Response("unauthorized", { status: 401 }));
+    const auth = new BuildingLinkAuth({
+      refreshToken: "initial-refresh",
+      fetchImpl,
+    });
+
+    const ac = new AbortController();
+    ac.abort(new Error("already cancelled"));
+
+    await expect(auth.getAccessToken(ac.signal)).rejects.toThrow(/already cancelled/);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("rejects OAuth callbacks with wrong redirect URI or mismatched state", async () => {
+    const fetchBadState: typeof fetch = vi.fn(async () =>
+      new Response(null, {
+        status: 302,
+        headers: { location: "com.buildinglink.resident://oidc-callback?code=c1&state=wrong" },
+      }),
+    );
+    const authBadState = new BuildingLinkAuth({
+      username: "user@example.com",
+      password: "secret",
+      fetchImpl: fetchBadState,
+    });
+    await expect(authBadState.getAccessToken()).rejects.toThrow(/state/i);
+
+    const fetchBadUri: typeof fetch = vi.fn(async () =>
+      new Response(null, {
+        status: 302,
+        headers: { location: "com.buildinglink.resident://other-path?code=c1&state=abc" },
+      }),
+    );
+    const authBadUri = new BuildingLinkAuth({
+      username: "user@example.com",
+      password: "secret",
+      fetchImpl: fetchBadUri,
+    });
+    await expect(authBadUri.getAccessToken()).rejects.toThrow(/redirect URI/i);
   });
 });
 

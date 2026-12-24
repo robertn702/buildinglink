@@ -1,0 +1,8 @@
+{
+  "repository": "evandcoleman/ha-buildinglink",
+  "path": "custom_components/buildinglink/pybuildinglink",
+  "branch": "main",
+  "pinned_sha": "9976f962b48d3c45614deecfb721d9c61e8b6961",
+  "pinned_date": "2026-11-03T01:42:35Z",
+  "notes": "Upstream MIT reference for BuildingLink OAuth2+PKCE auth and resident API endpoints."
+}
