@@ -77,11 +77,21 @@ export const AuthorizedPropertiesResponseSchema = z.object({
   authorizedProperties: z.object({ data: z.array(PropertySchema) }),
 });
 
+export const PhoneNumberSchema = z.object({
+  id: z.string(),
+  countryCode: z.number().nullable(),
+  number: z.number(),
+  extension: z.union([z.number(), z.string()]).nullable(),
+  isEmergencyNumber: z.boolean(),
+  isPreferred: z.boolean(),
+});
+export type PhoneNumber = z.infer<typeof PhoneNumberSchema>;
+
 export const UserProfileSchema = z.object({
   id: z.string().default(""),
   firstName: z.string().default(""),
   lastName: z.string().default(""),
-  email: z.string().default(""),
-  phone: z.string().default(""),
+  emails: z.array(z.string()),
+  phoneNumbers: z.array(PhoneNumberSchema),
 });
 export type UserProfile = z.infer<typeof UserProfileSchema>;

@@ -291,4 +291,59 @@ describe("BuildingLinkClient", () => {
     data = [{ id: "prop-1", name: "Example Towers" }];
     await expect(client.getProperties()).rejects.toThrow(/streetAddress/);
   });
+
+  it("parses profile emails and phone numbers and rejects a profile without them", async () => {
+    const names = { id: "user-1", firstName: "Test", lastName: "Resident" };
+    const phoneNumber = {
+      id: "phone-1",
+      countryCode: 1,
+      number: 5550100,
+      extension: null,
+      isEmergencyNumber: false,
+      isPreferred: true,
+    };
+    let profile: unknown = {
+      ...names,
+      legacyId: 101,
+      userName: "test-resident",
+      emails: ["resident@example.com"],
+      middleName: null,
+      typeId: 5,
+      typeNode: "/5/",
+      isAdminSubUser: false,
+      isReadOnly: false,
+      avatarId: "avatar-1",
+      avatarUrl: "https://example.com/avatar.png",
+      emergencyContactInfo: null,
+      phoneNumbers: [
+        {
+          ...phoneNumber,
+          legacyId: null,
+          userId: "user-1",
+          typeId: 1,
+          notes: null,
+          createdAt: "2026-01-01T00:00:00Z",
+          updatedAt: "2026-01-01T00:00:00Z",
+        },
+      ],
+    };
+    const fetchImpl: typeof fetch = vi.fn(async (input) => {
+      const url = String(input);
+      if (url === "https://auth.buildinglink.com/connect/token") {
+        return Response.json({ access_token: "access", refresh_token: "refresh" });
+      }
+      if (url.includes("/users/authenticated")) return Response.json(profile);
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+    const client = new BuildingLinkClient({ refreshToken: "initial-refresh", fetchImpl });
+
+    expect(await client.getUserProfile()).toEqual({
+      ...names,
+      emails: ["resident@example.com"],
+      phoneNumbers: [phoneNumber],
+    });
+
+    profile = names;
+    await expect(client.getUserProfile()).rejects.toThrow(/emails[\s\S]*phoneNumbers/);
+  });
 });
