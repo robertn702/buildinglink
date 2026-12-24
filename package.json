@@ -1,0 +1,21 @@
+{
+  "name": "buildinglink",
+  "private": true,
+  "packageManager": "bun@1.3.14",
+  "workspaces": ["packages/*"],
+  "scripts": {
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "test": "vitest run",
+    "smoke": "bun run packages/mcp/scripts/smoke.ts",
+    "check:upstream": "bun run scripts/check-upstream.ts",
+    "mcp": "bun run packages/mcp/src/index.ts",
+    "mcp:http": "TRANSPORT=http bun run packages/mcp/src/index.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "turbo": "^2.11.17",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}
