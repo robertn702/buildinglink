@@ -33,7 +33,8 @@ For local development with Bun, copy `.env.example` to `.env` and keep it out of
 | `BUILDINGLINK_MOCK` | `0` (`1` in `.env.example`) | Set to `1` (or `true`) to serve fixture data with no network calls or credentials. |
 | `BUILDINGLINK_USERNAME` | — | BuildingLink login username (paired with `BUILDINGLINK_PASSWORD`). |
 | `BUILDINGLINK_PASSWORD` | — | BuildingLink login password. Keep strictly local to the server host. |
-| `BUILDINGLINK_REFRESH_TOKEN` | — | Alternative to username/password login. |
+| `BUILDINGLINK_REFRESH_TOKEN` | — | Alternative to username/password login. If both are set, username/password is the fallback when refresh fails. |
+| `BUILDINGLINK_REFRESH_TOKEN_FILE` | — | Optional file for loading and saving rotated refresh tokens. See [Refresh token file](#refresh-token-file). |
 | `BUILDINGLINK_CACHE_TTL_MS` | `900000` (15 min) | In-memory TTL cache duration per tool/query (`0` disables caching). |
 | `TRANSPORT` | `stdio` | `stdio` for local subprocess hosts, or `http` for Streamable HTTP. |
 | `HOST` | `127.0.0.1` | Bind address for HTTP mode. |
@@ -41,6 +42,15 @@ For local development with Bun, copy `.env.example` to `.env` and keep it out of
 | `ALLOWED_HOSTS` | `127.0.0.1,localhost` | Comma-separated allowed hostnames for HTTP mode DNS-rebinding protection (e.g., `mcp.example.com`). |
 | `MCP_BEARER_TOKEN` | — | Required static Bearer token for HTTP `/mcp` requests (generate with `openssl rand -hex 32`). Verified in constant time via SHA-256 + `timingSafeEqual`. |
 | `MCP_ALLOW_UNAUTHENTICATED_LOCALHOST` | — | Set to `1` only for localhost **mock** dev (`BUILDINGLINK_MOCK=1`, loopback `HOST`, and no non-loopback `ALLOWED_HOSTS`). Refused for live mode or non-loopback binds/hosts. |
+
+### Refresh token file
+
+BuildingLink rotates the refresh token on every refresh, so a static `BUILDINGLINK_REFRESH_TOKEN` goes stale after one use. Set `BUILDINGLINK_REFRESH_TOKEN_FILE` to an absolute path outside the checkout to keep the latest token across restarts. `~` is not expanded.
+
+- A non-empty file takes precedence over `BUILDINGLINK_REFRESH_TOKEN`. To start over with a new token from the environment, delete the file.
+- If you create the file yourself, put only the token in it, set its mode to `0600` and keep it in a private directory. `.env` files are refused.
+- The server replaces the file atomically with mode `0600` and creates missing parent directories with mode `0700`. If a save fails, it logs a warning without the token and keeps running.
+- Use each file and its token with only one server process. There is no locking, and a second process would invalidate the first one's token.
 
 ## Running
 
